@@ -25753,6 +25753,9 @@ class GatewayRunner(GatewayAuthorizationMixin, GatewayKanbanWatchersMixin, Gatew
                         _action = _a.get("current_tool") or _a.get("last_activity_desc")
                         if _action:
                             _parts.append(str(_action))
+                        _child_count = int(_a.get("active_children", 0) or 0)
+                        if _child_count > 0:
+                            _parts.append(f"subagents {_child_count}")
                         if _parts:
                             _status_detail = " — " + ", ".join(_parts)
                     except Exception:

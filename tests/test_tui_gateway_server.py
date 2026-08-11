@@ -4857,6 +4857,19 @@ def _configure_immediate_prompt_run(
     monkeypatch.setattr(server, "_get_db", lambda: None)
 
 
+def test_prompt_submit_drains_notifications_before_goal_followup():
+    """A persistent /goal must not starve completed async delegation delivery."""
+    import inspect
+
+    source = inspect.getsource(server._run_prompt_submit)
+    drain_index = source.index("# Drain completion notifications")
+    goal_index = source.index("# Chain the /goal continuation")
+
+    assert drain_index < goal_index
+    assert "notification_dispatched" in source
+    assert "process_registry.completion_queue.put(_evt)" in source
+
+
 def test_run_prompt_submit_binds_exact_steer_authority_and_resets_contextvars(
     monkeypatch, tmp_path
 ):

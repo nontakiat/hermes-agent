@@ -78,6 +78,14 @@ def agent():
         return a
 
 
+def test_get_activity_summary_reports_active_child_count(agent):
+    agent._active_children = [object(), object()]
+
+    summary = agent.get_activity_summary()
+
+    assert summary["active_children"] == 2
+
+
 def test_persist_user_message_override_rewrites_text_turns(agent):
     messages = [{"role": "user", "content": "API-only synthetic prefix\nhello"}]
     agent._persist_user_message_idx = 0
