@@ -163,10 +163,23 @@ def test_portable_only_mcp_configuration_opens_startup_gate(monkeypatch):
     assert mcp_startup._has_configured_mcp_servers() is True
 
 
+def test_all_disabled_native_mcp_servers_keep_startup_gate_closed(monkeypatch):
+    config = {
+        "mcp_servers": {
+            "sqlite": {"command": "sqlite-mcp", "enabled": False},
+            "legacy": {"command": "legacy-mcp", "enabled": "false"},
+        }
+    }
+    from hermes_cli import agent_plugins, config as config_module
 
+    monkeypatch.setattr(config_module, "read_raw_config", lambda: config)
+    monkeypatch.setattr(
+        agent_plugins,
+        "has_enabled_agent_plugin_mcp",
+        lambda _config: False,
+    )
 
-
-
+    assert mcp_startup._has_configured_mcp_servers() is False
 
 
 def _retry_logger():

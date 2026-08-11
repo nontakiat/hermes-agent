@@ -18,8 +18,15 @@ def _has_configured_mcp_servers() -> bool:
 
         raw_config = read_raw_config() or {}
         mcp_servers = raw_config.get("mcp_servers")
-        if isinstance(mcp_servers, dict) and len(mcp_servers) > 0:
-            return True
+        if isinstance(mcp_servers, dict):
+            from hermes_cli.tools_config import _parse_enabled_flag
+
+            if any(
+                not isinstance(server_config, dict)
+                or _parse_enabled_flag(server_config.get("enabled"), default=True)
+                for server_config in mcp_servers.values()
+            ):
+                return True
         from hermes_cli.agent_plugins import has_enabled_agent_plugin_mcp
 
         return has_enabled_agent_plugin_mcp(raw_config)
