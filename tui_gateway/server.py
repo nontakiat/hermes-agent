@@ -9381,12 +9381,13 @@ def _notification_poller_loop(
             else:
                 _run_prompt_submit(rid, sid, session, text)
             complete_event_delivery(evt, _claim)
-        except Exception as exc:
+        except Exception:
             release_event_delivery(evt, _claim)
-            print(
-                f"[tui_gateway] notification poller dispatch failed: "
-                f"{type(exc).__name__}: {exc}",
-                file=sys.stderr,
+            if evt.get("type") == "async_delegation":
+                process_registry.completion_queue.put(evt)
+            logger.exception(
+                "notification poller dispatch failed for %s",
+                str(evt.get("delegation_id") or evt.get("session_id") or "unknown"),
             )
             with session["history_lock"]:
                 session["running"] = False
@@ -9459,12 +9460,13 @@ def _notification_poller_loop(
             else:
                 _run_prompt_submit(rid, sid, session, text)
             complete_event_delivery(evt, _claim)
-        except Exception as exc:
+        except Exception:
             release_event_delivery(evt, _claim)
-            print(
-                f"[tui_gateway] notification poller dispatch failed: "
-                f"{type(exc).__name__}: {exc}",
-                file=sys.stderr,
+            if evt.get("type") == "async_delegation":
+                deferred.append(evt)
+            logger.exception(
+                "notification shutdown-drain dispatch failed for %s",
+                str(evt.get("delegation_id") or evt.get("session_id") or "unknown"),
             )
             with session["history_lock"]:
                 session["running"] = False
@@ -10471,39 +10473,11 @@ def _run_prompt_submit(
         if _drain_queued_prompt(rid, sid, session):
             return
 
-        # Chain a goal-continuation turn if the judge said so. We do
-        # this AFTER the finally releases session["running"], so the
-        # nested _run_prompt_submit doesn't deadlock on the busy
-        # guard. A real user prompt that races us wins because
-        # prompt.submit sets running=True under the history_lock and
-        # we check that guard before re-firing.
-        if goal_followup:
-            with session["history_lock"]:
-                if session.get("running"):
-                    # User already sent something — their turn wins,
-                    # the judge will re-run on the next turn anyway.
-                    return
-                session["running"] = True
-            try:
-                _emit("message.start", sid)
-                _run_prompt_submit(rid, sid, session, goal_followup)
-            except Exception as _cont_exc:
-                print(
-                    f"[tui_gateway] goal continuation dispatch failed: "
-                    f"{type(_cont_exc).__name__}: {_cont_exc}",
-                    file=sys.stderr,
-                )
-                with session["history_lock"]:
-                    session["running"] = False
-
         # Drain completion notifications that arrived during this turn.
         # The background poller handles between-turn delivery; this is
-        # the safety net for events that arrived mid-turn.
-        #
-        # Ownership filter (#42674, #35652): a turn finishing in session B
-        # must not consume an event that belongs to session A. The registry
-        # requeues every addressed event this session cannot positively claim;
-        # the poller then delivers it to a live owner or drops an orphan.
+        # the safety net for events that arrived mid-turn. Completion delivery
+        # must win the idle slot before an automatic /goal continuation.
+        notification_dispatched = False
         try:
             from tools.process_registry import process_registry
 
@@ -10532,23 +10506,38 @@ def _run_prompt_submit(
                     continue
                 try:
                     _emit("message.start", sid)
+                    notification_dispatched = True
                     _run_prompt_submit(rid, sid, session, synth)
                     complete_event_delivery(_evt, _claim)
-                except Exception as _n_exc:
+                except Exception:
                     release_event_delivery(_evt, _claim)
-                    print(
-                        f"[tui_gateway] completion notification dispatch failed: "
-                        f"{type(_n_exc).__name__}: {_n_exc}",
-                        file=sys.stderr,
+                    if _evt.get("type") == "async_delegation":
+                        process_registry.completion_queue.put(_evt)
+                    logger.exception(
+                        "completion notification dispatch failed for %s",
+                        str(_evt.get("delegation_id") or _evt.get("session_id") or "unknown"),
                     )
                     with session["history_lock"]:
                         session["running"] = False
-        except Exception as _drain_exc:
-            print(
-                f"[tui_gateway] completion queue drain failed: "
-                f"{type(_drain_exc).__name__}: {_drain_exc}",
-                file=sys.stderr,
-            )
+        except Exception:
+            logger.exception("completion queue drain failed")
+
+        # Chain the /goal continuation only when no completion claimed this
+        # idle slot. The notification turn runs the goal judge again after the
+        # durable child result is incorporated.
+        if goal_followup and not notification_dispatched:
+            with session["history_lock"]:
+                if session.get("running"):
+                    # A user prompt or notification already won this idle slot.
+                    return
+                session["running"] = True
+            try:
+                _emit("message.start", sid)
+                _run_prompt_submit(rid, sid, session, goal_followup)
+            except Exception:
+                logger.exception("goal continuation dispatch failed")
+                with session["history_lock"]:
+                    session["running"] = False
 
     run_thread = threading.Thread(target=run, daemon=True)
     session["_run_thread"] = run_thread
