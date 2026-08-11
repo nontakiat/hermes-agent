@@ -2579,6 +2579,31 @@ class TestRegisterMcpServers:
             _server_connecting.discard("my_srv")
             _servers.pop("my_srv", None)
 
+    def test_disabled_parked_server_is_not_reconnected(self):
+        """Disabling a failed server must stop the reconnect/crash loop."""
+        from tools.mcp_tool import register_mcp_servers, _servers
+
+        parked = _make_mock_server("mcp-sqlite")
+        parked.session = None
+        _servers["mcp-sqlite"] = parked
+        try:
+            with patch("tools.mcp_tool._MCP_AVAILABLE", True), \
+                 patch("tools.mcp_tool._existing_tool_names", return_value=[]), \
+                 patch("tools.mcp_tool._signal_reconnect") as reconnect:
+                result = register_mcp_servers(
+                    {
+                        "mcp-sqlite": {
+                            "command": "sqlite-mcp",
+                            "enabled": False,
+                        }
+                    }
+                )
+
+            assert result == []
+            reconnect.assert_not_called()
+        finally:
+            _servers.pop("mcp-sqlite", None)
+
     def test_clears_stale_connecting_on_timeout(self):
         """Stale entries in _server_connecting are cleaned up after timeout (#58862)."""
         from tools.mcp_tool import (

@@ -6768,8 +6768,10 @@ def register_mcp_servers(servers: Dict[str, dict]) -> List[str]:
         # (#50170). Wake them now so their tools come back promptly.
         stale_cached = [
             _servers[k]
-            for k in servers
-            if k in _servers and getattr(_servers[k], "session", None) is None
+            for k, cfg in servers.items()
+            if k in _servers
+            and getattr(_servers[k], "session", None) is None
+            and _parse_boolish(cfg.get("enabled", True), default=True)
         ]
         _server_connecting.update(new_servers)
         for srv_name in new_servers:
